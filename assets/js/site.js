@@ -342,6 +342,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
       businessRelationships: "Business relationships",
       experienceCompaniesTitle: "Our Industry Experience",
+      experienceCompaniesDescription: "Names listed based on information supplied for this website. No endorsement or current affiliation is implied.",
       companyReference: "Company reference",
 
       contactPageTitle: "Contact | Shree Yadunandan Enterprise, Jamnagar",
@@ -678,6 +679,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
     const dictionary = Object.assign(
       {},
+      translations.en,
+      pageTranslations.en,
       translations[language],
       pageTranslations[language]
     );
@@ -827,7 +830,8 @@ document.addEventListener("DOMContentLoaded", function () {
   document.querySelectorAll("img").forEach(function (image) {
 
     if (
-      !image.closest("[data-hero-slider]") &&
+      !image.closest(".brand, [data-hero-slider]") &&
+      image.getAttribute("fetchpriority") !== "high" &&
       !image.hasAttribute("loading")
     ) {
       image.loading = "lazy";
@@ -866,217 +870,247 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     let currentIndex = 0;
+    let requestedIndex = 0;
+    let requestId = 0;
+    let navigationPending = false;
     let timer = null;
-    let isPaused = false;
-
+    let inView = !("IntersectionObserver" in window);
+    let hovered = false;
+    let focused = false;
+    const imageLoads = new WeakMap();
     const autoplayDelay = options.delay || 4000;
 
-
-    function preloadImage(index) {
-
-      const src = slides[index].getAttribute("src");
-
-      if (!src) {
-        return;
-      }
-
-      const preload = new Image();
-      preload.src = src;
-
+    function normalize(index) {
+      return (index % slides.length + slides.length) % slides.length;
     }
 
+    // Deferred slide images use a tiny local placeholder until required.
+    // Decode a requested frame before replacing the current visible photo.
+    function ensureImage(index, speculative = false) {
+      const slide = slides[normalize(index)];
+      const source = slide.getAttribute("data-src");
+      const expected = source ? new URL(source, document.baseURI).href : null;
+
+      if (!source && slide.complete && slide.naturalWidth > 0) {
+        return Promise.resolve(true);
+      }
+
+      if (imageLoads.has(slide)) {
+        if (!speculative) slide.fetchPriority = "auto";
+        return imageLoads.get(slide);
+      }
+
+      const pending = new Promise(function (resolve) {
+        let settled = false;
+        let timeout = null;
+
+        function hasExpectedImage() {
+          return !expected || slide.currentSrc === expected;
+        }
+
+        function finish(ok) {
+          if (settled) return;
+          settled = true;
+          if (timeout !== null) window.clearTimeout(timeout);
+          slide.removeEventListener("load", onLoad);
+          slide.removeEventListener("error", onError);
+          if (ok && source) slide.removeAttribute("data-src");
+          resolve(ok);
+        }
+
+        function onLoad() {
+          // Ignore a queued load event from the tiny placeholder.
+          if (!hasExpectedImage()) return;
+          if (typeof slide.decode === "function") {
+            slide.decode().then(
+              function () { finish(slide.naturalWidth > 0 && hasExpectedImage()); },
+              function () { finish(false); }
+            );
+          } else {
+            finish(slide.naturalWidth > 0 && hasExpectedImage());
+          }
+        }
+
+        function onError() { finish(false); }
+
+        slide.addEventListener("load", onLoad);
+        slide.addEventListener("error", onError);
+        timeout = window.setTimeout(function () { finish(false); }, 20000);
+        slide.loading = "eager";
+        if (source) {
+          slide.fetchPriority = speculative ? "low" : "auto";
+          // Reassign the real URL after an earlier network error, if needed.
+          if (slide.getAttribute("src") !== source || !slide.naturalWidth) {
+            slide.setAttribute("src", source);
+            // The previous placeholder may still report complete until the
+            // new browser image request begins. Wait for its real load event.
+            return;
+          }
+        }
+        if (slide.complete && slide.naturalWidth > 0 &&
+            hasExpectedImage()) {
+          onLoad();
+        } else if (!source && slide.complete) {
+          finish(false);
+        }
+      });
+
+      imageLoads.set(slide, pending);
+      pending.then(function () { imageLoads.delete(slide); });
+      return pending;
+    }
 
     function updateSlider(index) {
-
-      currentIndex = (index + slides.length) % slides.length;
-
+      currentIndex = normalize(index);
       slides.forEach(function (slide, i) {
-
         const active = i === currentIndex;
-
         slide.classList.toggle("is-active", active);
         slide.setAttribute("aria-hidden", active ? "false" : "true");
-
-        if (active) {
-          slide.loading = "eager";
-        }
-
       });
-
       dots.forEach(function (dot, i) {
-
         const active = i === currentIndex;
-
         dot.classList.toggle("is-active", active);
-
-        if (active) {
-          dot.setAttribute("aria-current", "true");
-        } else {
-          dot.removeAttribute("aria-current");
-        }
-
+        if (active) dot.setAttribute("aria-current", "true");
+        else dot.removeAttribute("aria-current");
       });
-
-      preloadImage((currentIndex + 1) % slides.length);
-
     }
 
-
-    function showSlide(index) {
-      updateSlider(index);
+    function canAutoplay() {
+      return inView && !hovered && !focused &&
+        !prefersReducedMotion && !document.hidden;
     }
-
 
     function stopAutoplay() {
-
-      if (timer) {
-        window.clearInterval(timer);
+      if (timer !== null) {
+        window.clearTimeout(timer);
         timer = null;
       }
-
     }
-
 
     function startAutoplay() {
-
       stopAutoplay();
+      if (!canAutoplay() || navigationPending) return;
 
-      if (
-        prefersReducedMotion ||
-        isPaused ||
-        document.hidden ||
-        slides.length < 2
-      ) {
-        return;
-      }
+      // Only visible galleries prefetch the next photo, and only once their
+      // current photo is available. Offscreen galleries do not download every slide.
+      const index = currentIndex;
+      ensureImage(index).then(function (ready) {
+        const saveData = navigator.connection && navigator.connection.saveData;
+        if (ready && currentIndex === index && canAutoplay() && !saveData) {
+          ensureImage(index + 1, true);
+        }
+      });
 
-      timer = window.setInterval(function () {
-        showSlide(currentIndex + 1);
+      timer = window.setTimeout(function () {
+        timer = null;
+        showSlide(currentIndex + 1, false);
       }, autoplayDelay);
-
     }
 
+    async function showSlide(index, manual) {
+      const target = normalize(index);
+      requestedIndex = target;
+      const id = ++requestId;
+      navigationPending = true;
+      stopAutoplay();
 
-    function manualNavigation(index) {
-      showSlide(index);
+      const ready = await ensureImage(target);
+      if (id !== requestId) return;
+      navigationPending = false;
+
+      // Keep the previous photo if a request fails; a later control press
+      // or automatic cycle can try again without displaying a broken image.
+      if (ready && (manual || inView)) {
+        updateSlider(target);
+      }
+      requestedIndex = currentIndex;
       startAutoplay();
     }
 
+    function manualNavigation(index) {
+      showSlide(index, true);
+    }
 
     if (prevButton) {
       prevButton.addEventListener("click", function () {
-        manualNavigation(currentIndex - 1);
+        manualNavigation(requestedIndex - 1);
       });
     }
-
-
     if (nextButton) {
       nextButton.addEventListener("click", function () {
-        manualNavigation(currentIndex + 1);
+        manualNavigation(requestedIndex + 1);
       });
     }
-
-
     dots.forEach(function (dot, index) {
-
       dot.addEventListener("click", function () {
         manualNavigation(index);
       });
-
     });
-
 
     slider.addEventListener("mouseenter", function () {
-      isPaused = true;
+      hovered = true;
       stopAutoplay();
     });
-
-
     slider.addEventListener("mouseleave", function () {
-      isPaused = false;
+      hovered = false;
       startAutoplay();
     });
-
-
     slider.addEventListener("focusin", function () {
-      isPaused = true;
+      focused = true;
       stopAutoplay();
     });
-
-
-    slider.addEventListener("focusout", function () {
-
-      window.setTimeout(function () {
-
-        if (!slider.contains(document.activeElement)) {
-          isPaused = false;
-          startAutoplay();
-        }
-
-      }, 100);
-
-    });
-
-
-    document.addEventListener("visibilitychange", function () {
-
-      if (document.hidden) {
-        stopAutoplay();
-      } else {
+    slider.addEventListener("focusout", function (event) {
+      if (!slider.contains(event.relatedTarget)) {
+        focused = false;
         startAutoplay();
       }
-
     });
 
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) stopAutoplay();
+      else startAutoplay();
+    });
 
     // Mobile swipe support.
-    let touchStartX = 0;
-    let touchStartY = 0;
+    let touchStartX = null;
+    let touchStartY = null;
 
     slider.addEventListener("touchstart", function (event) {
-
+      if (event.changedTouches.length !== 1) return;
       touchStartX = event.changedTouches[0].screenX;
       touchStartY = event.changedTouches[0].screenY;
-
     }, { passive: true });
-
 
     slider.addEventListener("touchend", function (event) {
-
-      const touchEndX = event.changedTouches[0].screenX;
-      const touchEndY = event.changedTouches[0].screenY;
-
-      const differenceX = touchEndX - touchStartX;
-      const differenceY = touchEndY - touchStartY;
-
-      if (
-        Math.abs(differenceX) > 50 &&
-        Math.abs(differenceX) > Math.abs(differenceY)
-      ) {
-
-        if (differenceX < 0) {
-          manualNavigation(currentIndex + 1);
-        } else {
-          manualNavigation(currentIndex - 1);
-        }
-
+      if (touchStartX === null || !event.changedTouches.length) return;
+      const differenceX = event.changedTouches[0].screenX - touchStartX;
+      const differenceY = event.changedTouches[0].screenY - touchStartY;
+      touchStartX = touchStartY = null;
+      if (Math.abs(differenceX) > 50 &&
+          Math.abs(differenceX) > Math.abs(differenceY)) {
+        manualNavigation(requestedIndex + (differenceX < 0 ? 1 : -1));
       }
-
     }, { passive: true });
 
-
-    // Initialize slider.
-    slides.forEach(function (slide, index) {
-
-      slide.setAttribute(
-        "aria-hidden",
-        index === 0 ? "false" : "true"
-      );
-
-    });
+    slider.addEventListener("touchcancel", function () {
+      touchStartX = touchStartY = null;
+    }, { passive: true });
 
     updateSlider(0);
-    startAutoplay();
+
+    if ("IntersectionObserver" in window) {
+      const observer = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.target !== slider) return;
+          inView = entry.isIntersecting && entry.intersectionRatio >= 0.15;
+          if (inView) startAutoplay();
+          else stopAutoplay();
+        });
+      }, { threshold: 0.15 });
+      observer.observe(slider);
+    } else {
+      startAutoplay();
+    }
 
   }
 

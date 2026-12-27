@@ -191,7 +191,7 @@ a {
       rgba(9, 19, 34, 0.94),
       rgba(9, 19, 34, 0.58)
     ),
-    url("/images/sany215-1.jpg") center / cover;
+    url("/images/optimized/sany215-1.d17ec0febd.webp") center / cover;
 
   color: white;
   padding: 92px 0;
@@ -1905,3 +1905,23 @@ body{font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;line-height
 .whatsapp{box-shadow:0 6px 22px #08132130}
 @media(hover:hover) and (prefers-reduced-motion:no-preference){.enquiry-action,.nav a,.whatsapp{transition:background .18s,color .18s,box-shadow .18s}.whatsapp:hover{box-shadow:0 9px 28px #08132150}}
 @media(max-width:700px){.enquiry-action{width:100%}.brand{min-width:0}.brand strong{overflow-wrap:anywhere}.header-inner{gap:6px}}
+
+/* Release accessibility, CSP compatibility and narrow-screen finishing. */
+.split img.company-logo { object-fit: contain; background: #f4f6f8; padding: 35px; }
+.section-head-spaced { margin-top: 40px; }
+.section-action { margin-top: 22px; }
+.notice-spaced { margin-top: 25px; }
+.contact-list small { color: #9d4208; }
+.contact-panel .contact-list small { color: #ffb477; }
+.whatsapp { background: #128045; }
+.whatsapp:hover { background: #0d6b39; }
+.hero-slider { background-color: #0b182b; }
+.brand > span { min-width: 0; }
+@media (max-width: 900px) {
+  .nav a { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (max-width: 380px) {
+  .brand { min-width: 0; }
+  .brand strong { overflow-wrap: anywhere; }
+  .language-selector select { max-width: 76px; }
+}
